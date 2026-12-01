@@ -4,7 +4,12 @@ import { z } from 'zod';
 
 import { db } from '../db/client.js';
 import { users } from '../db/schema.js';
-import { ACCESS_TOKEN_COOKIE, accessTokenCookieOptions } from './cookie.js';
+import {
+  ACCESS_TOKEN_COOKIE,
+  accessTokenCookieOptions,
+  clearAccessTokenCookieOptions,
+} from './cookie.js';
+import { requireAuth } from './middleware.js';
 import { loginSchema, registerSchema } from './schemas.js';
 import { hashPassword, signAccessToken, verifyPassword } from './security.js';
 
@@ -99,4 +104,32 @@ authRouter.post('/login', async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+});
+
+authRouter.get('/me', requireAuth, async (_req, res, next) => {
+  try {
+    const userId = res.locals.userId as string;
+
+    const [user] = await db
+      .select({ id: users.id, name: users.name, email: users.email })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    // Token válido de um usuário que não existe mais.
+    if (!user) {
+      res.clearCookie(ACCESS_TOKEN_COOKIE, clearAccessTokenCookieOptions);
+      res.status(401).json({ error: 'Não autenticado' });
+      return;
+    }
+
+    res.json({ user });
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.post('/logout', (_req, res) => {
+  res.clearCookie(ACCESS_TOKEN_COOKIE, clearAccessTokenCookieOptions);
+  res.sendStatus(204);
 });
