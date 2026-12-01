@@ -1,10 +1,12 @@
+import { eq } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 
 import { db } from '../db/client.js';
 import { users } from '../db/schema.js';
-import { registerSchema } from './schemas.js';
-import { hashPassword } from './security.js';
+import { ACCESS_TOKEN_COOKIE, accessTokenCookieOptions } from './cookie.js';
+import { loginSchema, registerSchema } from './schemas.js';
+import { hashPassword, signAccessToken, verifyPassword } from './security.js';
 
 export const authRouter = Router();
 
@@ -22,6 +24,14 @@ function isUniqueViolation(error: unknown): boolean {
       'code' in candidate &&
       candidate.code === UNIQUE_VIOLATION,
   );
+}
+
+// Hash descartável, criado sob demanda. Usado no login quando o e-mail não existe.
+let dummyHashPromise: Promise<string> | undefined;
+
+function getDummyHash(): Promise<string> {
+  dummyHashPromise ??= hashPassword('senha-descartavel');
+  return dummyHashPromise;
 }
 
 authRouter.post('/register', async (req, res, next) => {
@@ -52,6 +62,41 @@ authRouter.post('/register', async (req, res, next) => {
       return;
     }
 
+    next(error);
+  }
+});
+
+authRouter.post('/login', async (req, res, next) => {
+  const parsed = loginSchema.safeParse(req.body);
+
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Dados inválidos',
+      details: z.flattenError(parsed.error).fieldErrors,
+    });
+    return;
+  }
+
+  const { email, password } = parsed.data;
+
+  try {
+    const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+
+    // Quando o usuário não existe, a senha é conferida contra um hash fictício
+    // para que o tempo de resposta não revele quais e-mails têm conta.
+    const passwordHash = user?.passwordHash ?? (await getDummyHash());
+    const validPassword = await verifyPassword(passwordHash, password);
+
+    if (!user || !validPassword) {
+      res.status(401).json({ error: 'E-mail ou senha inválidos' });
+      return;
+    }
+
+    const token = await signAccessToken(user.id);
+
+    res.cookie(ACCESS_TOKEN_COOKIE, token, accessTokenCookieOptions);
+    res.status(200).json({ user: { id: user.id, name: user.name, email: user.email } });
+  } catch (error) {
     next(error);
   }
 });
