@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import { loginLimiter, registerLimiter } from './auth/rate-limit.js';
 import { authRouter } from './auth/routes.js';
 import { env } from './env.js';
+import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 
 export function createApp() {
   const app = express();
@@ -22,6 +23,9 @@ export function createApp() {
   app.use('/auth/login', loginLimiter);
   app.use('/auth/register', registerLimiter);
   app.use('/auth', authRouter);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
 
   return app;
 }
