@@ -6,18 +6,106 @@ App full stack para freelancers criarem, enviarem e acompanharem orçamentos.
 
 - Front-end: React + TypeScript + Vite
 - API: Node + TypeScript + Express
-- Banco: PostgreSQL (próximas etapas)
+- Banco: PostgreSQL 17 (Docker) com Drizzle ORM
+- Validação: zod
+- Autenticação: Argon2id (`@node-rs/argon2`) e JWT (`jose`) em cookie `httpOnly`
+- Testes: Vitest e Supertest
+
+## Pré-requisitos
+
+- Node.js 22 ou superior
+- Docker (para o PostgreSQL)
 
 ## Como rodar
 
+1. Instale as dependências:
+
 ```bash
 npm install
+```
+
+2. Crie os arquivos de ambiente a partir dos exemplos:
+
+```bash
+cp .env.example .env
 cp apps/api/.env.example apps/api/.env
+```
+
+3. Preencha os valores:
+
+- `.env` (raiz, usado pelo Docker): `POSTGRES_USER`, `POSTGRES_PASSWORD` e `POSTGRES_DB`.
+- `apps/api/.env`: `DATABASE_URL` com os mesmos usuário, senha e banco do passo anterior, mais `SEED_USER_EMAIL` e `SEED_USER_PASSWORD` (usuário de demonstração) e `JWT_SECRET`. Para gerar um `JWT_SECRET`:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
+
+4. Suba o banco, aplique as migrations e rode o seed:
+
+```bash
+docker compose up -d
+npm run db:migrate -w @app-de-orcamento/api
+npm run db:seed -w @app-de-orcamento/api
+```
+
+5. Inicie a API e o front-end:
+
+```bash
 npm run dev
 ```
 
 - Web: http://localhost:5173
 - API: http://localhost:3333/health
+
+No dia a dia, basta `docker compose up -d` e `npm run dev`. Para pausar o banco use `docker compose stop`. O comando `docker compose down -v` apaga o volume e, com ele, todos os dados.
+
+## Endpoints
+
+| Método | Rota             | Descrição                                       | Autenticação |
+| ------ | ---------------- | ----------------------------------------------- | ------------ |
+| GET    | `/health`        | Verifica se a API está no ar                    | Não          |
+| POST   | `/auth/register` | Cria uma conta                                  | Não          |
+| POST   | `/auth/login`    | Autentica e define o cookie de sessão           | Não          |
+| GET    | `/auth/me`       | Retorna o usuário autenticado                   | Sim          |
+| POST   | `/auth/logout`   | Encerra a sessão apagando o cookie              | Não          |
+
+## Scripts
+
+| Comando             | O que faz                                             |
+| ------------------- | ----------------------------------------------------- |
+| `npm run dev`       | Inicia a API e o front-end em modo de desenvolvimento |
+| `npm run build`     | Compila a API e o front-end                           |
+| `npm run lint`      | Roda o ESLint                                         |
+| `npm run typecheck` | Verifica os tipos com o TypeScript                    |
+| `npm run test`      | Roda os testes                                        |
+
+## Testes
+
+Os testes da API (integração e unitários) usam um banco separado no mesmo container do PostgreSQL, para nunca tocar nos dados de desenvolvimento.
+
+1. Com o Docker rodando, crie o banco de testes:
+
+```bash
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE propostas_test"'
+```
+
+2. Crie o arquivo `apps/api/.env.test` (ele fica fora do Git) com:
+
+```env
+NODE_ENV=test
+DATABASE_URL=postgresql://USUARIO:SENHA@localhost:5432/propostas_test
+JWT_SECRET=qualquer-texto-com-mais-de-32-caracteres
+JWT_EXPIRES_IN_MINUTES=60
+CORS_ORIGIN=http://localhost:5173
+```
+
+3. Rode os testes:
+
+```bash
+npm run test
+```
+
+As migrations são aplicadas automaticamente no banco de testes antes da execução. A configuração se recusa a rodar se o nome do banco não terminar em `_test`.
 
 ## Segurança
 
